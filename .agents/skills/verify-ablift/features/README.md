@@ -1,0 +1,40 @@
+# ablift verification map
+
+This directory is the maintained source for verifying ablift's user-facing behaviour. Read this index before you drive the CLI, then use the matching feature file as the recipe.
+
+## Baseline preconditions
+
+- Run from the repo root. `eval "$(.agents/skills/verify-ablift/scripts/verify-ablift launch)"` has run, and `$VA doctor` passes, where `VA=.agents/skills/verify-ablift/scripts/verify-ablift`.
+- `$EV` (evidence), `$EX` (this checkout's `examples/`) and `$VERIFY_ABLIFT_RUN` are exported.
+- Every drive runs through `$VA run` or `$VA sh`, so its cwd is the run's scratch `work/` directory and the repo's `[tool.ablift]` defaults never apply.
+
+## Driving conventions
+
+- Pass `--method` on every `analyze`, `duration` and `power` call.
+- Inputs come from `$EX`, and outputs, reports and state files go to `$EV`. Use absolute paths.
+- Labels are unique within a run. A recipe that writes a `--state` file uses a state path that no earlier drive in this run has used.
+- Assert with `jq` on the JSON fields named in the recipe, and on `$EV/LABEL.exit`. The helper itself always returns 0.
+- Treat every command as literal.
+
+## Proof and skip reporting
+
+- CLI proof includes `LABEL.cmd`, `LABEL.stdout`, `LABEL.stderr` and `LABEL.exit`.
+- When `--output` is given, prove the written file and that stdout is empty.
+- A mutation (a `--state` look) is proved by reading the state file back after the look, and after a rejected look.
+- Record the feature ID and the entry point (file argument, `--input`, stdin, flags) with each piece of evidence.
+- Don't report an entry point as verified through a different one. If you skipped one, say so.
+- Floating-point outputs can change in the last digits between platforms. Assert on signs, significance, thresholds and ordering, or round.
+
+## Feature entry contract
+
+Each feature file starts with an H1 and one paragraph describing the user-visible behaviour, then exactly four H2s in this order: `Sub-features`, `How to get to it (user POV)`, `Driving it with verify-ablift` (starting with `Preconditions:`, then labelled bullets that pair a user action with an exact command and an observable result), and `Gotchas`. Keep implementation details out of the map.
+
+## Features
+
+- [Analyze an experiment](./analyze.md): `ablift analyze` under bayesian, sequential and fixed, from a file, stdin and wide exports, with reports, opt-in recommendations and input errors.
+- [Repeated looks with a state file](./sequential-looks.md): `--state` for sequential (mSPRT) and group-sequential tests, including rejected and final looks.
+- [Plan a test](./planning.md): `ablift duration` and `ablift power`.
+- [Check for sample ratio mismatch](./srm.md): standalone `ablift srm` from flags and stdin, with custom splits.
+- [Geo and switchback tests](./did.md): `ablift did` difference-in-differences, a validate-only pre-flight and a report.
+
+Not yet mapped: `ablift schema`, `doctor`, CUPED (`--covariate-column`), stratified analysis, guardrails and secondary metrics from JSON, quantile metrics, ratio and cluster inputs, and `--aa`.

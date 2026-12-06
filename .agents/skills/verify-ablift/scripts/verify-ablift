@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Drive the ablift CLI from this checkout the way a user does, and keep the evidence.
+#
+#   verify-ablift launch                 build the checkout's env, create a run, print `export` lines
+#   verify-ablift doctor                 read-only: is this run worth driving?
+#   verify-ablift run LABEL -- ARGS...   run `ablift ARGS...` in the run's scratch dir, record evidence
+#   verify-ablift sh LABEL -- 'CMD'      run a shell pipeline (use the `ablift` function) and record it
+#   verify-ablift cleanup                delete the run's scratch dir; evidence stays
+#
+# A run lives in $VERIFY_ABLIFT_RUN (default ${TMPDIR:-/tmp}/verify-ablift/<run id>):
+#   work/      scratch cwd for every drive (no pyproject.toml, so no [tool.ablift] defaults leak in)
+#   evidence/  LABEL.cmd, LABEL.stdout, LABEL.stderr, LABEL.exit, plus any --output/--report files
+set -euo pipefail
+
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO="$(cd "$SKILL_DIR/../../.." && pwd)"
+
+die() { echo "verify-ablift: $*" >&2; exit 2; }
+
+need_run() {
+  [[ -n "${VERIFY_ABLIFT_RUN:-}" ]] || die "VERIFY_ABLIFT_RUN is unset. Run: eval \"\$($0 launch)\""
+  [[ -d "$VERIFY_ABLIFT_RUN/evidence" ]] || die "no run at $VERIFY_ABLIFT_RUN. Run launch again."
+}
+
+cmd_launch() {
+  (cd "$REPO" && uv sync -q) >&2
+  local id run
+  id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  run="${VERIFY_ABLIFT_RUN:-${TMPDIR:-/tmp}/verify-ablift/$id}"
+  mkdir -p "$run/work" "$run/evidence"
+  git -C "$REPO" rev-parse HEAD >"$run/evidence/_revision"
+  git -C "$REPO" status --porcelain -- . ':!.agents' >"$run/evidence/_dirty"
+  echo "export VERIFY_ABLIFT_RUN='$run'"
+  echo "export EV='$run/evidence'"
+  echo "export EX='$REPO/examples'"
+  echo "verify-ablift: run at $run (repo $REPO)" >&2
+}
+
+cmd_doctor() {
+  need_run
+  local fail=0 work="$VERIFY_ABLIFT_RUN/work"
+  [[ -e "$work/pyproject.toml" ]] && { echo "FAIL scratch dir has a pyproject.toml; [tool.ablift] would leak in"; fail=1; }
+  local origin
+  origin="$(cd "$work" && uv run -q --project "$REPO" python -c 'import ablift, os; print(os.path.realpath(ablift.__file__))')" \
+    || { echo "FAIL could not import ablift from $REPO"; exit 1; }
+  if [[ "$origin" == "$(realpath "$REPO")/ablift/"* ]]; then
+    echo "ok   ablift imports from this checkout: $origin"
+  else
+    echo "FAIL ablift imports from $origin, not $REPO/ablift"; fail=1
+  fi
+  local version
+  version="$(cd "$work" && uv run -q --project "$REPO" ablift --version)"
+  echo "ok   $version at $(cut -c1-12 "$VERIFY_ABLIFT_RUN/evidence/_revision")$( [[ -s "$VERIFY_ABLIFT_RUN/evidence/_dirty" ]] && echo ' (dirty tree)')"
+  if (cd "$work" && uv run -q --project "$REPO" ablift doctor --strict >/dev/null); then
+    echo "ok   ablift doctor --strict"
+  else
+    echo "FAIL ablift doctor --strict"; fail=1
+  fi
+  echo "ok   evidence dir $VERIFY_ABLIFT_RUN/evidence"
+  return $fail
+}
+
+record() { # LABEL then the command, run with cwd=work
+  local label="$1"; shift
+  local ev="$VERIFY_ABLIFT_RUN/evidence"
+  [[ "$label" =~ ^[A-Za-z0-9._-]+$ ]] || die "label must be [A-Za-z0-9._-]+: $label"
+  set +e
+  (cd "$VERIFY_ABLIFT_RUN/work" && "$@") >"$ev/$label.stdout" 2>"$ev/$label.stderr"
+  local code=$?
+  set -e
+  echo "$code" >"$ev/$label.exit"
+  echo "[$label] exit=$code stdout=$ev/$label.stdout stderr=$ev/$label.stderr" >&2
+  return 0
+}
+
+cmd_run() {
+  need_run
+  local label="${1:-}"; shift || true
+  [[ "${1:-}" == "--" ]] || die "usage: run LABEL -- ARGS..."; shift
+  printf 'ablift' >"$VERIFY_ABLIFT_RUN/evidence/$label.cmd"
+  printf ' %q' "$@" >>"$VERIFY_ABLIFT_RUN/evidence/$label.cmd"; echo >>"$VERIFY_ABLIFT_RUN/evidence/$label.cmd"
+  record "$label" uv run -q --project "$REPO" ablift "$@"
+}
+
+cmd_sh() {
+  need_run
+  local label="${1:-}"; shift || true
+  [[ "${1:-}" == "--" && $# -eq 2 ]] || die "usage: sh LABEL -- 'SHELL COMMAND'"
+  echo "$2" >"$VERIFY_ABLIFT_RUN/evidence/$label.cmd"
+  record "$label" env REPO="$REPO" bash -c 'set -o pipefail; ablift() { uv run -q --project "$REPO" ablift "$@"; }; eval "$1"' _ "$2"
+}
+
+cmd_cleanup() {
+  need_run
+  rm -rf "$VERIFY_ABLIFT_RUN/work"
+  echo "verify-ablift: removed $VERIFY_ABLIFT_RUN/work; evidence kept at $VERIFY_ABLIFT_RUN/evidence" >&2
+}
+
+case "${1:-}" in
+  launch) shift; cmd_launch "$@" ;;
+  doctor) shift; cmd_doctor "$@" ;;
+  run) shift; cmd_run "$@" ;;
+  sh) shift; cmd_sh "$@" ;;
+  cleanup) shift; cmd_cleanup "$@" ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
