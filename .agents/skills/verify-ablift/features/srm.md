@@ -5,7 +5,7 @@
 ## Sub-features
 
 - `srm-pass` gives `passed: true` for counts close to an equal split.
-- `srm-fail` gives `passed: false` for a mismatch.
+- `srm-fail` gives `passed: false` for a mismatch, from plain counts or `name=count` pairs.
 - `srm-split` checks against custom split weights.
 - `srm-stdin` reads `visitors` from JSON on stdin.
 
@@ -23,6 +23,7 @@ Preconditions:
 
 - **Pass.** Run `$VA run srm-ok -- srm --visitors 50000,49800`. Exit `0`. `.passed` is `true`, `.p_value` ≈ 0.53, and `.expected` is `[49900, 49900]`.
 - **Fail.** Run `$VA run srm-bad -- srm --visitors 50000,48500`. Exit `0`. `.passed` is `false`, `.p_value` ≈ 1.8e-06, and `.reason` starts with `Potential sample ratio mismatch`.
+- **Named pairs.** Run `$VA run srm-named -- srm --visitors control=50000,treatment=48500`. Exit `0`, and the output matches **Fail** field for field.
 - **Custom split.** Run `$VA run srm-split -- srm --visitors 90400,9600 --expected-split 90,10`. Exit `0`. `.expected_proportions` is `[0.9, 0.1]`, `.expected` is `[90000, 10000]`, and `.passed` is `false` (p ≈ 2.5e-05).
 - **Stdin.** Run `$VA sh srm-stdin -- 'echo "{\"visitors\": [50000, 48500]}" | ablift srm --input -'`. Exit `0`, and the output matches **Fail** field for field.
 - **Proof.** Keep `$EV/srm-*.*`.

@@ -12,8 +12,9 @@ This directory is the maintained source for verifying ablift's user-facing behav
 
 - Pass `--method` on every `analyze`, `duration` and `power` call.
 - Inputs come from `$EX`, and outputs, reports and state files go to `$EV`. Use absolute paths.
-- Labels are unique within a run. A recipe that writes a `--state` file uses a state path that no earlier drive in this run has used.
-- Assert with `jq` on the JSON fields named in the recipe, and on `$EV/LABEL.exit`. The helper itself always returns 0.
+- Labels are unique within a run, and the helper refuses a reused one. To repeat a recipe, launch a new run. A recipe that writes a `--state` file uses a state path that no earlier drive in this run has used.
+- Assert with `jq` on the JSON fields named in the recipe, and on `$EV/LABEL.exit`. The helper returns 0 whenever the drive ran, whatever ablift's exit code.
+- Single-quote the command given to `$VA sh`. Inside it, `$REPO` is the checkout root.
 - Treat every command as literal.
 
 ## Proof and skip reporting
@@ -31,10 +32,10 @@ Each feature file starts with an H1 and one paragraph describing the user-visibl
 
 ## Features
 
-- [Analyze an experiment](./analyze.md): `ablift analyze` under bayesian, sequential and fixed, from a file, stdin and wide exports, with reports, opt-in recommendations and input errors.
+- [Analyze an experiment](./analyze.md): `ablift analyze` under bayesian, sequential and fixed, from CSV, XLSX and JSON files, stdin and wide exports, with reports, opt-in recommendations, the SRM gate and input errors.
 - [Repeated looks with a state file](./sequential-looks.md): `--state` for sequential (mSPRT) and group-sequential tests, including rejected and final looks.
 - [Plan a test](./planning.md): `ablift duration` and `ablift power`.
 - [Check for sample ratio mismatch](./srm.md): standalone `ablift srm` from flags and stdin, with custom splits.
 - [Geo and switchback tests](./did.md): `ablift did` difference-in-differences, a validate-only pre-flight and a report.
 
-Not yet mapped: `ablift schema`, `doctor`, CUPED (`--covariate-column`), stratified analysis, guardrails and secondary metrics from JSON, quantile metrics, ratio and cluster inputs, and `--aa`.
+Not yet mapped: `ablift schema`, `ablift doctor` and `ablift example-input` as features of their own, `analyze --validate-only`, CUPED (`--covariate-column`), stratified analysis, guardrails beyond the one JSON example, secondary metrics, quantile and ratio primary metrics, cluster inputs, row-level input with `--winsorize` or `--bootstrap-samples`, `--correction`, `--expected-split` on `analyze`, `--force` on a state file, and `--aa`. Add a feature file when you first prove one of these.
