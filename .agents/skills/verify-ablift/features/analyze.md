@@ -13,6 +13,7 @@
 - `analyze-report` writes a Markdown report and the JSON output to files.
 - `analyze-inputs` reads CSV, XLSX and JSON files, and CSV or JSON piped on stdin.
 - `analyze-columns` maps a wide warehouse export by header.
+- `analyze-no-method` warns when no method is given and falls back to `bayesian`.
 - `analyze-errors` gives clean errors with exit codes 1 and 2.
 
 ## How to get to it (user POV)
@@ -39,13 +40,14 @@ Preconditions:
 - **JSON file.** Run `$VA run json -- analyze "$EX/latency_guardrail.json" --method fixed`. Exit `0`. `.experiment_name` is `checkout_latency_guardrail`, `.guardrails[0].name` is `p95_latency_ms` with `passed: true`, and `.guardrails_passed` is `true`.
 - **Stdin (JSON).** Run `$VA sh stdin -- 'ablift example-input | ablift analyze - --method sequential'`. Exit `0`, and the stdout JSON has `"schema_version": "1"` and a non-empty `.comparisons`. The **SRM** bullet above covers CSV on stdin.
 - **Wide export.** Run `$VA run wide -- analyze "$EX/warehouse_export.csv" --method fixed --columns variant=variant_name,visitors=exposed_users,conversions=converters,is_control=is_control`. Exit `0`. `.analysis_settings.input_interpretation.column_roles` echoes the mapping, and `.control_variant` is `control`.
+- **No method.** Run `$VA run no-method -- analyze "$EX/checkout_test.csv"`. Exit `0`, `.method` is `bayesian`, and stderr starts with `Warning: no method given`.
 - **Input error.** Run `$VA sh bad-input -- 'printf "variant,visitors,conversions\ncontrol,100,150\nb,100,10\n" | ablift analyze - --method fixed'`. Exit `1`. stderr starts with `Error:`, says `looks like revenue, not conversions`, and has no `Traceback`.
 - **Usage error.** Run `$VA run bad-flag -- analyze "$EX/checkout_test.csv" --method nope`. Exit `2`, and stderr names the valid `--method` choices.
-- **Proof.** Keep `$EV/{seq,fixed,bayes,srm-gate,xlsx,json,stdin,wide,bad-input,bad-flag}.*`, `$EV/bayes.json` and `$EV/bayes.md`.
+- **Proof.** Keep `$EV/{seq,fixed,bayes,srm-gate,xlsx,json,stdin,wide,no-method,bad-input,bad-flag}.*`, `$EV/bayes.json` and `$EV/bayes.md`.
 
 ## Gotchas
 
-- Without `--method`, `analyze` silently falls back to `bayesian`, and that fallback is being removed. Always pass `--method`.
+- Without `--method`, `analyze` falls back to `bayesian` and prints a deprecation warning on stderr. The fallback is removed in 1.0. Always pass `--method`, or the warning lands in your evidence.
 - Running from the repo root would pick up the repo's `[tool.ablift]` (`samples`, `random_seed`, `method`). `$VA` avoids that. Never `cd` into the repo inside a `$VA sh` command.
 - Comparison rows name arms in `treatment` and `control`, not `variant`.
 - The sequential `e_threshold` is `1 / alpha_per_comparison`, so it is 20 with one treatment and 40 with two. Assert `e_value > e_threshold`, not a fixed number.

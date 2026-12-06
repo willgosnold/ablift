@@ -53,7 +53,7 @@ $VA sh  LABEL -- '<shell pipeline>'   # pipes and stdin; `ablift` is a function 
 - The helper returns 0 even when ablift fails. Read `$EV/LABEL.exit` and assert on it.
 - Use absolute paths for inputs (`"$EX/checkout_test.csv"`) and outputs (`"$EV/name.json"`). Relative paths resolve against the scratch cwd, which cleanup deletes.
 - `$VA sh` runs your command in a new shell, so single-quote it. `$REPO` is always set there. `$EX`, `$EV` and `$FX` are set only because `launch`'s `eval` exported them.
-- Always pass `--method`. The analyze default (`bayesian`) is being removed, and `duration` and `power` exit 2 without it.
+- Always pass `--method`. Without it `analyze` falls back to `bayesian` with a deprecation warning on stderr, and `duration` and `power` exit 2.
 - Assert on JSON fields with `jq`, not on printed text. `jq` prints `null` for a field that does not exist, so check a field's name against the output before you assert on it.
 
 Examples:
