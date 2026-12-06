@@ -33,7 +33,7 @@ Each feature file starts with an H1 and one paragraph describing the user-visibl
 ## Upkeep
 
 - The map is wrong as soon as the CLI changes and nobody updates it. When you change a feature, re-run its recipes and correct its file in the same PR.
-- For a full pass, run the pstack `maintain-verification-skill` skill (`/maintain-verification-skill`). It reads each feature from source, drives every feature live, and opens at most one PR of proven corrections to this directory.
+- For a full pass, run `/maintain-verification-skill` (`$maintain-verification-skill` in Codex). The skill is vendored beside this one, in `.agents/skills/maintain-verification-skill/`. It reads each feature from source, drives every feature live, and opens at most one PR of proven corrections to this directory.
 - When a recipe fails, work out which side is wrong before you edit. A wrong description is fixed here. A helper that cannot drive working behaviour is fixed in `scripts/verify-ablift`. Behaviour that is broken in ablift is reported, and the recipe keeps describing the intended result.
 
 ## Features
