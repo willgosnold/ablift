@@ -59,5 +59,6 @@ Preconditions:
 - `aa_check.covariate_balanced` and `unit_checks_passed` are `null`, not `true`, when no covariate or unit column was mapped.
 - A calibrated test still reports `inflated` on about 2.5% of seeds. On this fixture `--aa-resamples 200 --random-seed 1` does (17 of 200), and 2000 resamples with the same seed is `consistent`. Don't read one small resampling run as a product bug.
 - The leak recipes also flag `treatment` in `aa_check.flagged_variants`, because `pre_biased` is 5 higher there. The leak flag is what they prove.
+- The leak recipes trip the variance check (`r_squared` above 0.99). The exact-copy check, which fills `cuped.covariates_equal_to_outcome`, is not driven: no fixture column equals another on every row.
 - The traffic-split gate on the recommendation is the `srm-gate` recipe in [analyze.md](./analyze.md). `stratum_srm_detected` is not driven here, because stratified analysis is not mapped yet.
 - `dq-state-look` records day 2 as look 1 of a new state file. That is why day 3 continues it and day 1 does not.

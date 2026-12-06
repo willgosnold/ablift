@@ -46,7 +46,7 @@ Preconditions:
 - `theta` is close to the fixture's slope of 0.8, not equal to it. ablift fits one slope per arm (`theta_by_arm`), and `theta` is the control arm's.
 - `variance_reduction_pct` is the fall in the variance of the treatment-minus-control difference. It is close to `r_squared` here only because the arms are the same size and share a slope.
 - A covariate unrelated to the outcome gives a `variance_reduction_pct` near zero, and it can be slightly negative. With `outcome=converted,covariate=pre_revenue` on this fixture it is about -0.05.
-- A covariate that explains at least 99% of the outcome raises `covariate_leakage_suspected`, which gates the recommendation. This fixture's `r_squared` of 0.787 is well below that. The gate is driven in [data-quality.md](./data-quality.md).
+- A covariate that copies the outcome, or explains at least 99% of its variance, raises `covariate_leakage_suspected`, which gates the recommendation. This fixture's `r_squared` of 0.787 is well below that. The gate is driven in [data-quality.md](./data-quality.md).
 - The comparison under `sequential` is not significant even with CUPED on this fixture. Assert that the e-value rose, not that it crossed.
 - The JSON entry point needs the sums, not the rows, and loses precision when the covariate has a huge constant offset. See `docs/methods.md`.
 - `--bootstrap-samples` also exits `2` with a covariate, and CUPED does not apply to ratio metrics.
