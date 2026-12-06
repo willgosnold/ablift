@@ -8,7 +8,8 @@
 - `analyze-sequential` gives an mSPRT e-value against a threshold, with always-valid intervals.
 - `analyze-fixed` gives a single-look p-value per comparison.
 - `analyze-recommend` gives an opt-in `recommendation` naming the statistic it rests on.
-- `analyze-srm-gate` reports a sample ratio mismatch and makes it the recommendation.
+- `analyze-srm-gate` reports a sample ratio mismatch and makes it the recommendation. The other gates are in [data-quality.md](./data-quality.md).
+- Row-level input and CUPED have their own files: [row-level.md](./row-level.md) and [cuped.md](./cuped.md).
 - `analyze-report` writes a Markdown report and the JSON output to files.
 - `analyze-inputs` reads CSV, XLSX and JSON files, and CSV or JSON piped on stdin.
 - `analyze-columns` maps a wide warehouse export by header.

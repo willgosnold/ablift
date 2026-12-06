@@ -20,11 +20,15 @@ VA=.agents/skills/verify-ablift/scripts/verify-ablift
 eval "$($VA launch)"
 ```
 
-`launch` runs `uv sync` in this checkout, creates a new run under `${TMPDIR:-/tmp}/verify-ablift/<run id>/`, and exports three variables:
+`launch` runs `uv sync` in this checkout, creates a new run under `${TMPDIR:-/tmp}/verify-ablift/<run id>/`, and exports four variables:
 
-- `VERIFY_ABLIFT_RUN`: the run directory, which holds `work/` (the scratch cwd for every drive) and `evidence/`.
+- `VERIFY_ABLIFT_RUN`: the run directory, which holds `work/` (the scratch cwd for every drive), `evidence/` and `fixtures/`.
 - `EV`: the evidence directory. Point every `--output`, `--report` and `--state` path here.
-- `EX`: the checkout's `examples/`, the read-only fixture inputs.
+- `EX`: the checkout's `examples/`, the read-only inputs the repo ships.
+- `FX`: synthetic inputs that `examples/` lacks, written by `launch` and identical in every run:
+  - `rows.csv`: one row per user (4000 users, two arms) with an outcome that has a treatment effect, pre-period columns that have none, and a covariate that is imbalanced between arms.
+  - `rows_repeated_users.csv`: the same rows plus users repeated within an arm and across arms.
+  - `rows_aggregated.json`: the per-arm sums of `rows.csv`, as aggregated CUPED input.
 
 It also records the checkout's path in `$EV/_repo`, its commit in `$EV/_revision`, and product files with uncommitted changes in `$EV/_dirty`. Ready means `doctor` passes. Every launch makes a new, isolated run, so parallel runs never share a cwd, a state file or an output.
 
@@ -48,7 +52,7 @@ $VA sh  LABEL -- '<shell pipeline>'   # pipes and stdin; `ablift` is a function 
 - `LABEL` names the evidence files and can be used once per run. A reused label is refused, so evidence is never overwritten.
 - The helper returns 0 even when ablift fails. Read `$EV/LABEL.exit` and assert on it.
 - Use absolute paths for inputs (`"$EX/checkout_test.csv"`) and outputs (`"$EV/name.json"`). Relative paths resolve against the scratch cwd, which cleanup deletes.
-- `$VA sh` runs your command in a new shell, so single-quote it. `$REPO` is always set there. `$EX` and `$EV` are set only because `launch`'s `eval` exported them.
+- `$VA sh` runs your command in a new shell, so single-quote it. `$REPO` is always set there. `$EX`, `$EV` and `$FX` are set only because `launch`'s `eval` exported them.
 - Always pass `--method`. The analyze default (`bayesian`) is being removed, and `duration` and `power` exit 2 without it.
 - Assert on JSON fields with `jq`, not on printed text. `jq` prints `null` for a field that does not exist, so check a field's name against the output before you assert on it.
 
@@ -80,4 +84,4 @@ Each drive writes `LABEL.cmd`, `LABEL.stdout`, `LABEL.stderr` and `LABEL.exit` t
 $VA cleanup
 ```
 
-This removes `$VERIFY_ABLIFT_RUN/work` only. Evidence stays at `$EV` for the user to inspect. Nothing runs in the background, so there are no processes to kill. A cleaned-up run can't be driven again. To retry after a failed attempt, run cleanup and then `eval "$($VA launch)"` for a fresh run. Never reuse one run's `--state` files in another.
+This removes `$VERIFY_ABLIFT_RUN/work` only. Evidence stays at `$EV` for the user to inspect, and the fixtures stay beside it so a drive can be reproduced. Nothing runs in the background, so there are no processes to kill. A cleaned-up run can't be driven again. To retry after a failed attempt, run cleanup and then `eval "$($VA launch)"` for a fresh run. Never reuse one run's `--state` files in another.

@@ -11,6 +11,7 @@
 # ${TMPDIR:-/tmp}/verify-ablift/<run id>/, and the other commands find it through $VERIFY_ABLIFT_RUN:
 #   work/      scratch cwd for every drive (no pyproject.toml, so no [tool.ablift] defaults leak in)
 #   evidence/  LABEL.cmd, LABEL.stdout, LABEL.stderr, LABEL.exit, plus any --output/--report files
+#   fixtures/  synthetic row-level inputs that examples/ lacks; the same bytes in every run
 set -euo pipefail
 
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -30,6 +31,46 @@ need_label() { # also the last check before a drive writes anything
   [[ ! -e "$VERIFY_ABLIFT_RUN/evidence/$1.exit" ]] || die "label '$1' is already used in this run; pick another"
 }
 
+make_fixtures() { # synthetic row-level inputs: integer hashes only, so every run gets the same bytes
+  local fx="$1"
+  mkdir -p "$fx"
+  # 4000 users, 2000 per arm. revenue = 5 + 0.8 * pre_revenue + noise, plus 0.6 in treatment.
+  # converted is 10% in control and 20% in treatment. pre_biased is pre_revenue + 5 in treatment only.
+  # pre_converted is about 10% in both arms: a pre-period outcome with no treatment effect.
+  awk 'BEGIN {
+    print "user_id,arm,converted,revenue,pre_revenue,pre_biased,pre_converted"
+    for (i = 0; i < 4000; i++) {
+      t = i % 2
+      h1 = (i * 7919 + 13) % 1009
+      h2 = (i * 104729 + 7) % 997
+      h3 = (i * 31337 + 5) % 991
+      pre = (h1 % 200) / 4
+      rev = 5 + 0.8 * pre + (h2 % 21) - 10 + (t ? 0.6 : 0)
+      if (rev < 0) rev = 0
+      printf "u%04d,%s,%d,%.2f,%.2f,%.2f,%d\n", i, (t ? "treatment" : "control"), ((h2 % 10) < (t ? 2 : 1)), rev, pre, pre + (t ? 5 : 0), ((h3 * 7) % 101 < 10)
+    }
+  }' >"$fx/rows.csv"
+  # rows.csv plus 10 users repeated in their own arm and 10 control users repeated in treatment.
+  {
+    cat "$fx/rows.csv"
+    awk 'BEGIN {
+      for (i = 0; i < 10; i++) printf "u%04d,control,0,10.00,10.00,10.00,0\n", 2 * i
+      for (i = 10; i < 20; i++) printf "u%04d,treatment,0,10.00,10.00,15.00,0\n", 2 * i
+    }'
+  } >"$fx/rows_repeated_users.csv"
+  # The per-arm sums of rows.csv (revenue with pre_revenue as the covariate), as aggregated JSON.
+  awk -F, 'NR > 1 {
+    a = $2; n[a]++; y = $4; x = $5
+    sy[a] += y; syy[a] += y * y; sx[a] += x; sxx[a] += x * x; sxy[a] += x * y
+  }
+  function arm(a, ctl) {
+    return sprintf("{\"name\": \"%s\", \"is_control\": %s, \"visitors\": %d, \"revenue_sum\": %.4f, \"revenue_sum_squares\": %.4f, \"covariate_sum\": %.4f, \"covariate_sum_squares\": %.4f, \"outcome_covariate_sum\": %.4f}", a, ctl, n[a], sy[a], syy[a], sx[a], sxx[a], sxy[a])
+  }
+  END {
+    printf "{\"experiment_name\": \"rows_aggregated\", \"primary_metric\": \"arpu\", \"variants\": [%s, %s]}\n", arm("control", "true"), arm("treatment", "false")
+  }' "$fx/rows.csv" >"$fx/rows_aggregated.json"
+}
+
 cmd_launch() {
   local repo="$REPO"
   if [[ $# -gt 0 ]]; then
@@ -40,12 +81,14 @@ cmd_launch() {
   local run
   run="${TMPDIR:-/tmp}/verify-ablift/$(date -u +%Y%m%dT%H%M%SZ)-$$"
   mkdir -p "$run/work" "$run/evidence"
+  make_fixtures "$run/fixtures"
   echo "$repo" >"$run/evidence/_repo"
   git -C "$repo" rev-parse HEAD >"$run/evidence/_revision"
   git -C "$repo" status --porcelain -- . ':!.agents' ':!.claude' >"$run/evidence/_dirty"
   echo "export VERIFY_ABLIFT_RUN='$run'"
   echo "export EV='$run/evidence'"
   echo "export EX='$repo/examples'"
+  echo "export FX='$run/fixtures'"
   echo "verify-ablift: run at $run (checkout $repo)" >&2
 }
 
@@ -123,5 +166,5 @@ case "${1:-}" in
   run) shift; cmd_run "$@" ;;
   sh) shift; cmd_sh "$@" ;;
   cleanup) shift; cmd_cleanup "$@" ;;
-  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

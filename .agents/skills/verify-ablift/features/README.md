@@ -5,13 +5,13 @@ This directory is the maintained source for verifying ablift's user-facing behav
 ## Baseline preconditions
 
 - Run from the repo root. `eval "$(.agents/skills/verify-ablift/scripts/verify-ablift launch)"` has run, and `$VA doctor` passes, where `VA=.agents/skills/verify-ablift/scripts/verify-ablift`.
-- `$EV` (evidence), `$EX` (this checkout's `examples/`) and `$VERIFY_ABLIFT_RUN` are exported.
+- `$EV` (evidence), `$EX` (this checkout's `examples/`), `$FX` (the run's synthetic fixtures) and `$VERIFY_ABLIFT_RUN` are exported.
 - Every drive runs through `$VA run` or `$VA sh`, so its cwd is the run's scratch `work/` directory and the repo's `[tool.ablift]` defaults never apply.
 
 ## Driving conventions
 
 - Pass `--method` on every `analyze`, `duration` and `power` call.
-- Inputs come from `$EX`, and outputs, reports and state files go to `$EV`. Use absolute paths.
+- Inputs come from `$EX`, or from `$FX` when the repo ships no example for the feature. Outputs, reports and state files go to `$EV`. Use absolute paths.
 - Labels are unique within a run, and the helper refuses a reused one. To repeat a recipe, launch a new run. A recipe that writes a `--state` file uses a state path that no earlier drive in this run has used.
 - Assert with `jq` on the JSON fields named in the recipe, and on `$EV/LABEL.exit`. The helper returns 0 whenever the drive ran, whatever ablift's exit code.
 - Single-quote the command given to `$VA sh`. Inside it, `$REPO` is the checkout root.
@@ -35,7 +35,10 @@ Each feature file starts with an H1 and one paragraph describing the user-visibl
 - [Analyze an experiment](./analyze.md): `ablift analyze` under bayesian, sequential and fixed, from CSV, XLSX and JSON files, stdin and wide exports, with reports, opt-in recommendations, the SRM gate and input errors.
 - [Repeated looks with a state file](./sequential-looks.md): `--state` for sequential (mSPRT) and group-sequential tests, including rejected and final looks.
 - [Plan a test](./planning.md): `ablift duration` and `ablift power`.
+- [Row-level and cluster input](./row-level.md): one row per unit for conversion, revenue and quantile metrics, unit checks, and one row per cluster as a ratio.
+- [CUPED variance reduction](./cuped.md): a pre-experiment covariate from rows, `--columns` or aggregated JSON, under each method, with cross-fitting and the balance check.
+- [Data-quality checks and gates](./data-quality.md): `--validate-only`, `--aa` and `--aa-resamples`, and which flags replace an opted-in recommendation.
 - [Check for sample ratio mismatch](./srm.md): standalone `ablift srm` from flags and stdin, with custom splits.
 - [Geo and switchback tests](./did.md): `ablift did` difference-in-differences, a validate-only pre-flight and a report.
 
-Not yet mapped: `ablift schema`, `ablift doctor` and `ablift example-input` as features of their own, `analyze --validate-only`, CUPED (`--covariate-column`), stratified analysis, guardrails beyond the one JSON example, secondary metrics, quantile and ratio primary metrics, cluster inputs, row-level input with `--winsorize` or `--bootstrap-samples`, `--correction`, `--expected-split` on `analyze`, `--force` on a state file, and `--aa`. Add a feature file when you first prove one of these.
+Not yet mapped: `ablift schema`, `ablift doctor` and `ablift example-input` as features of their own, stratified analysis (and its `stratum_srm_detected` gate), guardrails beyond the one JSON example, secondary metrics, row-level XLSX, `--winsorize` and `--bootstrap-samples`, multivariate CUPED, `--cuped-missing`, CUPED with `--state`, `--correction`, `--expected-split` on `analyze`, and `--force` on a state file. Add a feature file, or a bullet in an existing one, when you first prove one of these.
