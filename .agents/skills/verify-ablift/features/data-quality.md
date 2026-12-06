@@ -7,7 +7,7 @@ Before a user trusts a result, ablift checks that the traffic split, the covaria
 - `dq-validate` checks an input and reports flags without estimating anything.
 - `dq-validate-state` checks that a look continues a state file, without writing it.
 - `dq-aa` passes pre-period data with a sound split, balanced covariate, unique units and no difference.
-- `dq-aa-fail` fails on a broken split, a real difference, an imbalanced covariate or repeated users.
+- `dq-aa-fail` fails on a broken split, a real difference, an imbalanced covariate, a covariate that copies the outcome, or repeated users.
 - `dq-aa-resample` measures the false-positive rate by reassigning rows at random.
 - `dq-gate` replaces the recommendation when a gating flag fires.
 - `dq-diagnostic` leaves the recommendation alone when only a diagnostic flag fires.
@@ -24,7 +24,7 @@ Before a user trusts a result, ablift checks that the traffic split, the covaria
 Preconditions:
 
 - The baseline from the README holds, including `$FX`.
-- In `$FX/rows.csv`, `pre_converted` and `pre_revenue` have no treatment effect, `converted` has a large one, and `pre_biased` is higher in `treatment`.
+- In `$FX/rows.csv`, `pre_converted` and `pre_revenue` have no treatment effect, `converted` has a large one, and `pre_biased` is `pre_revenue` plus 5 in `treatment` only.
 - `$FX/rows_repeated_users.csv` is `rows.csv` plus 10 users repeated in their own arm and 10 control users repeated in `treatment`.
 - `$EV/dq.state.json` doesn't exist yet in this run.
 
@@ -39,9 +39,11 @@ Preconditions:
 - **A/A fails on a broken split.** Run `$VA sh dq-aa-srm -- 'printf "variant,visitors,conversions\ncontrol,50000,2000\ntreatment,48500,1940\n" | ablift analyze - --method fixed --aa'`. Exit `0`. `.aa_check.srm_passed` and `.aa_check.passed` are `false`, and `.risk_flags` is `["srm_detected", "aa_validation_failed"]`.
 - **A/A fails on a real difference.** Run `$VA run dq-aa-effect -- analyze "$FX/rows.csv" --method fixed --aa --columns variant=arm,outcome=converted`. Exit `0`. `.aa_check.flagged_variants` is `["treatment"]`, `null_preserved` and `passed` are `false`, and `.risk_flags` is `["aa_validation_failed"]`.
 - **A/A fails on an imbalanced covariate.** Run `$VA run dq-aa-imbalance -- analyze "$FX/rows.csv" --method fixed --aa --columns variant=arm,outcome=pre_converted,covariate=pre_biased`. Exit `0`. `.aa_check.covariate_balanced` and `passed` are `false`, and `.risk_flags` is `["covariate_imbalance", "aa_validation_failed"]`.
+- **A/A fails on a covariate that copies the outcome.** Run `$VA run dq-aa-leak -- analyze "$FX/rows.csv" --method fixed --aa --columns variant=arm,outcome=pre_biased,covariate=pre_revenue`. Within each arm the outcome is the covariate plus a constant, which is what a copy of the outcome looks like. Exit `0`. `.aa_check.passed` is `false`, `.aa_check.reason` names `covariate_leakage_suspected`, and `.risk_flags` is `["covariate_leakage_suspected", "aa_validation_failed"]`.
 - **A/A fails on repeated users.** Run `$VA run dq-aa-units -- analyze "$FX/rows_repeated_users.csv" --method fixed --aa --columns variant=arm,outcome=pre_converted,unit=user_id`. Exit `0`. `.aa_check.unit_checks_passed` and `passed` are `false`, `.analysis_settings.input_interpretation.unit_checks` has `duplicate_rows` `10` and `cross_arm_units` `10`, and `.risk_flags` is `["duplicate_units", "cross_arm_units", "aa_validation_failed"]`.
 - **A/A resampling.** Run `$VA run dq-aa-resample -- analyze "$FX/rows.csv" --method fixed --aa --aa-resamples 2000 --random-seed 7 --columns variant=arm,outcome=pre_revenue`. Exit `0`. In `.aa_check.resampling`, `passed` is `true`, `resamples` is `2000`, and `comparisons[0]` has `calibration: "consistent"` with a `false_positive_rate` between 0.04 and 0.06.
 - **Gate: imbalanced covariate.** Run `$VA run dq-gate-imbalance -- analyze "$FX/rows.csv" --method fixed --recommend --columns variant=arm,outcome=revenue,covariate=pre_biased`. Exit `0`. `.recommendation.action` is `investigate_data_quality`, `.recommendation.evidence.kind` is `rule`, and `.risk_flags` is `["covariate_imbalance"]`.
+- **Gate: a covariate that copies the outcome.** Run `$VA run dq-gate-leak -- analyze "$FX/rows.csv" --method fixed --recommend --columns variant=arm,outcome=pre_biased,covariate=pre_revenue`. Exit `0`. `.recommendation.action` is `investigate_data_quality`, `.risk_flags` is `["covariate_leakage_suspected"]`, and `.analysis_settings.input_interpretation.cuped` has `covariate_leakage_suspected: true` with `r_squared` above 0.99.
 - **Gate: repeated users.** Run `$VA run dq-gate-units -- analyze "$FX/rows_repeated_users.csv" --method fixed --recommend --columns variant=arm,outcome=converted,unit=user_id`. Exit `0`. `.recommendation.action` is `investigate_data_quality`, and `.risk_flags` is `["duplicate_units", "cross_arm_units"]`.
 - **No gate on clean rows.** Run `$VA run dq-gate-clean -- analyze "$FX/rows.csv" --method fixed --recommend --columns variant=arm,outcome=converted,unit=user_id`. Exit `0`. `.recommendation.action` is `ship_treatment`, `.recommendation.evidence.kind` is `p_value`, and `.risk_flags` is `[]`. The 20 extra rows are the only difference from the previous drive.
 - **A diagnostic flag does not gate.** Run `$VA run dq-peek -- analyze "$EX/sequential_looks/day3.csv" --method fixed --recommend --look-id day-3`. Exit `0`. `.risk_flags` is `["fixed_horizon_peeking"]`, and `.recommendation.action` is `ship_new_checkout`.
@@ -56,5 +58,6 @@ Preconditions:
 - `--validate-only` output has its own shape: `cuped` and `arpu_tail_diagnostics` sit at the top level, and there is no `analysis_settings`.
 - `aa_check.covariate_balanced` and `unit_checks_passed` are `null`, not `true`, when no covariate or unit column was mapped.
 - A calibrated test still reports `inflated` on about 2.5% of seeds. On this fixture `--aa-resamples 200 --random-seed 1` does (17 of 200), and 2000 resamples with the same seed is `consistent`. Don't read one small resampling run as a product bug.
+- The leak recipes also flag `treatment` in `aa_check.flagged_variants`, because `pre_biased` is 5 higher there. The leak flag is what they prove.
 - The traffic-split gate on the recommendation is the `srm-gate` recipe in [analyze.md](./analyze.md). `stratum_srm_detected` is not driven here, because stratified analysis is not mapped yet.
 - `dq-state-look` records day 2 as look 1 of a new state file. That is why day 3 continues it and day 1 does not.
