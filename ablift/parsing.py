@@ -20,6 +20,7 @@ from .models import (
     CrossFitCupedPayload,
     DecisionPolicy,
     DecisionThresholds,
+    GUARDRAIL_TESTS,
     GuardrailInput,
     NigPrior,
     RowCupedMomentsPayload,
@@ -890,6 +891,10 @@ def _validate_guardrail_item(inp: AnalysisInput, item: GuardrailInput) -> None:
                 "('conversion_rate', 'arpu', or 'ratio')."
             )
         _validate_sequential_tau(item.sequential_tau, inp.method, label)
+        if item.test is not None and item.test not in GUARDRAIL_TESTS:
+            raise ValueError(
+                f"{label}: 'test' must be 'harm' or 'non_inferiority', got {item.test!r}."
+            )
         _resolve_submetric_variants(inp.variants, item.variants, item.metric, label)
     else:
         if item.metric is not None:
@@ -898,6 +903,8 @@ def _validate_guardrail_item(inp: AnalysisInput, item: GuardrailInput) -> None:
             raise ValueError(
                 f"{label}: 'sequential_tau' requires 'variants' for a statistical guardrail."
             )
+        if item.test is not None:
+            raise ValueError(f"{label}: 'test' requires 'variants' for a statistical guardrail.")
         if item.control is None or item.treatment is None:
             raise ValueError(
                 f"{label}: threshold guardrail requires numeric 'control' and 'treatment'."
@@ -1266,7 +1273,11 @@ def compute_input_hash(inp: AnalysisInput) -> str:
         "sequential_tau": inp.sequential_tau,
         "correction": inp.correction,
         "variants": [asdict(v) for v in inp.variants],
-        "guardrails": [asdict(g) for g in inp.guardrails],
+        # An unset guardrail test is left out, so inputs from before it existed keep their hash.
+        "guardrails": [
+            {k: v for k, v in asdict(g).items() if k != "test" or v is not None}
+            for g in inp.guardrails
+        ],
         "secondary_metrics": [asdict(s) for s in inp.secondary_metrics],
         "expected_split": inp.expected_split,
         "decision_policy": asdict(inp.decision_policy),

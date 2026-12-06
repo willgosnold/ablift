@@ -185,6 +185,11 @@ def _exec_status_bullet(result: AnalysisResult, focal: ComparisonResult | None) 
             )
         if action == "continue_collecting_data":
             return "- **Decision**: Keep running — not enough evidence yet to call a winner."
+        if action == "do_not_ship" and "non-inferiority guardrail(s)" in rec.rationale:
+            return (
+                "- **Decision**: Do not ship yet — the winning treatment's non-inferiority "
+                "guardrail is inconclusive."
+            )
         if action == "do_not_ship":
             blocked = {
                 g.variant for g in result.guardrails if g.variant is not None and not g.passed
@@ -692,6 +697,8 @@ def _guardrail_lines(guardrails: list[GuardrailResult], method: str) -> list[str
         entry = [header]
         if g.mode != "threshold":
             entry.append(f"  - mode: `{g.mode}`")
+        if g.test is not None:
+            entry.append(f"  - test: `{g.test}`, outcome: `{g.outcome}`")
         entry.extend(
             [
                 f"  - direction: `{g.direction}`",

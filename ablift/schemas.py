@@ -633,6 +633,18 @@ def build_analyze_input_schema() -> dict[str, Any]:
                             "sequential_tau."
                         ),
                     },
+                    "test": {
+                        "type": ["string", "null"],
+                        "enum": ["harm", "non_inferiority", None],
+                        "default": None,
+                        "description": (
+                            "'harm' (default) fails only when the data show a regression "
+                            "beyond the margin. 'non_inferiority' passes only when the data "
+                            "rule such a regression out; an inconclusive result neither passes "
+                            "nor blocks, but holds that variant's ship recommendation. Both "
+                            "test each arm one-sided at alpha, uncorrected across arms."
+                        ),
+                    },
                     "variants": {
                         "type": "array",
                         "minItems": 2,
@@ -821,7 +833,7 @@ def build_analyze_input_schema() -> dict[str, Any]:
                     "or 'fixed': 'bonferroni' (default) or 'holm' control the family-wise error "
                     "rate, 'bh' (Benjamini-Hochberg) and 'ebh' (e-BH on mSPRT e-values, "
                     "sequential only) the false discovery rate, 'none' applies no correction. "
-                    "Statistical guardrails always use Bonferroni (or none). "
+                    "Statistical guardrails ignore it: each arm is tested one-sided at alpha. "
                     "Must be null or 'none' for method 'bayesian'."
                 ),
             },
@@ -1278,6 +1290,23 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "variant": {"type": ["string", "null"]},
                     "mode": {"type": "string", "enum": ["threshold", "statistical"]},
                     "comparison": _nullable({"$ref": "#/$defs/ComparisonResult"}),
+                    "test": {
+                        "type": ["string", "null"],
+                        "enum": ["harm", "non_inferiority", None],
+                        "description": (
+                            "The test that set 'passed' for a statistical guardrail; null "
+                            "for threshold guardrails."
+                        ),
+                    },
+                    "outcome": {
+                        "type": ["string", "null"],
+                        "enum": ["regressed", "non_inferior", "inconclusive", None],
+                        "description": (
+                            "What a statistical guardrail's data showed, whatever its test: "
+                            "a regression beyond the margin, one ruled out, or neither. "
+                            "null for threshold guardrails."
+                        ),
+                    },
                 },
                 "required": [
                     "name",
@@ -1291,6 +1320,8 @@ def build_analyze_output_schema() -> dict[str, Any]:
                     "variant",
                     "mode",
                     "comparison",
+                    "test",
+                    "outcome",
                 ],
                 "additionalProperties": False,
             },

@@ -26,7 +26,6 @@ from .parsing import (
     _resolve_submetric_variants,
     _split_arms,
     _unit_risk_flags,
-    effective_correction,
 )
 from .stats import CupedArm, default_guardrail_sequential_tau, default_sequential_tau
 
@@ -139,13 +138,14 @@ def _submetric_analysis_input(
     variants: list[VariantInput],
     sequential_tau: float | None,
     correction: str | None = None,
+    alpha: float | None = None,
 ) -> AnalysisInput:
     return AnalysisInput(
         experiment_name=f"{inp.experiment_name}:{name}",
         method=inp.method,
         variants=variants,
         primary_metric=metric,
-        alpha=inp.alpha,
+        alpha=inp.alpha if alpha is None else alpha,
         # A sub-metric has its own scale and unit: its own tau or its own default, never the
         # primary metric's. Likewise primary priors and ROPE never leak into sub-metrics.
         sequential_tau=sequential_tau,
@@ -195,6 +195,32 @@ def _zero_control_note(control: float, max_relative_change: float) -> str:
     return ""
 
 
+def guardrail_test_level(alpha: float) -> float:
+    """One-sided level of every statistical guardrail's tests (issue #173).
+
+    Each arm's guardrail is tested on its own at ``alpha`` in each direction, with no
+    correction across arms, whatever the method. It is capped at 0.5, where the one-sided
+    bound reaches the point estimate, so a larger ``alpha`` cannot make the harm and the
+    non-inferiority tests both pass.
+    """
+    return min(alpha, 0.5)
+
+
+def _guardrail_reason(
+    test: str, limit: str, regressed: bool, safe: bool, harm_detail: str, safe_detail: str
+) -> str:
+    if regressed:
+        return f"Statistically significant regression beyond {limit} ({harm_detail})"
+    if test == "harm":
+        return f"No statistically significant regression beyond {limit} ({harm_detail})"
+    if safe:
+        return f"Non-inferior within {limit} ({safe_detail})"
+    return (
+        f"Inconclusive: no statistically significant regression beyond {limit}, but "
+        f"non-inferiority is not shown ({safe_detail})"
+    )
+
+
 def _evaluate_statistical_guardrail(
     inp: AnalysisInput, item: GuardrailInput, direction: str
 ) -> list[GuardrailResult]:
@@ -202,52 +228,52 @@ def _evaluate_statistical_guardrail(
     ordered, control, treatments = _resolve_submetric_variants(
         inp.variants, item.variants, item.metric, f"Guardrail {item.name!r}"
     )
-    # A guardrail with a margin decides on the confidence interval, and only Bonferroni has
-    # simultaneous intervals that match its tests. So every statistical guardrail uses
-    # Bonferroni (or no correction under 'none'), whatever corrects the primary metric: the
-    # verdict at margin 0 then agrees with the verdict as the margin shrinks towards 0.
-    guardrail_correction = "none" if effective_correction(inp) == "none" else "bonferroni"
+    test = item.test or "harm"
+    level = guardrail_test_level(inp.alpha)
+    # Every method tests each arm at one-sided ``level``, uncorrected across arms (issue #173).
+    # Fixed and sequential runs get there through the two-sided interval at 2 * level: its
+    # bounds are the one-sided bounds, the harm test reads one and the non-inferiority test
+    # the other.
     sub_inp = _submetric_analysis_input(
         inp,
         name=item.name,
         metric=item.metric,
         variants=ordered,
         sequential_tau=item.sequential_tau,
-        correction=guardrail_correction,
+        correction="none",
+        alpha=2.0 * level,
     )
     limit = f"{item.max_relative_change * 100:.2f}%"
     control_is_zero = _control_mean_is_zero(control, item.metric)
 
-    verdicts: list[tuple[ComparisonResult, bool, str]] = []
+    verdicts: list[tuple[ComparisonResult, bool, bool, str]] = []
     if inp.method == "bayesian":
         rates, draws, _ = _draw_bayesian_samples(sub_inp, [control, *treatments])
         comparisons, _ = _summarize_bayesian_draws(
             ordered, control, treatments, item.metric, rates, draws
         )
-        policy = inp.decision_policy
-        prob_threshold = (
-            policy.thresholds.bayes_prob_beats_control
-            if policy.enabled and policy.thresholds is not None
-            else 1.0 - inp.alpha
-        )
         effective_control = 0.0 if control_is_zero else rates[0]
         margin = _regression_margin(item.max_relative_change, effective_control)
+        note = _zero_control_note(effective_control, item.max_relative_change)
+        note = f"; {note}" if note else ""
         for comp, t_draws in zip(comparisons, draws[1:], strict=True):
             diff = t_draws - draws[0]
             prob = float(np.mean(diff > margin if direction == "decrease" else diff < -margin))
-            passed = prob < prob_threshold
-            note = _zero_control_note(effective_control, item.max_relative_change)
-            note = f"; {note}" if note else ""
-            detail = (
-                f"(P(regressed > {limit})={prob:.3f} "
-                f"{'<' if passed else '>='} {prob_threshold:.3f}{note})"
-            )
-            reason = (
-                f"No statistically significant regression {detail}"
-                if passed
-                else f"Statistically significant regression detected {detail}"
-            )
-            verdicts.append((comp, passed, reason))
+            regressed = prob >= 1.0 - level
+            safe = not regressed and prob <= level
+            shown = f"P(regressed > {limit})={prob:.3f}"
+            harm_detail = f"{shown} {'>=' if regressed else '<'} {1.0 - level:.3f}{note}"
+            safe_detail = f"{shown} {'<=' if safe else '>'} {level:.3f}{note}"
+            if test == "harm":
+                # The wording of the reasons from before the non-inferiority test.
+                reason = (
+                    f"Statistically significant regression detected ({harm_detail})"
+                    if regressed
+                    else f"No statistically significant regression ({harm_detail})"
+                )
+            else:
+                reason = _guardrail_reason(test, limit, regressed, safe, harm_detail, safe_detail)
+            verdicts.append((comp, regressed, safe, reason))
     else:
         comparisons, _ = _run_metric_comparisons(
             sub_inp, control, treatments, default_tau=default_guardrail_sequential_tau
@@ -255,6 +281,15 @@ def _evaluate_statistical_guardrail(
         for comp in comparisons:
             effective_control = 0.0 if control_is_zero else comp.control_rate
             margin = _regression_margin(item.max_relative_change, effective_control)
+            # (bound, name, op, cut): the bound shows harm, or rules it out, when it lies
+            # beyond the cut in the direction of op.
+            if direction == "decrease":
+                harm_side = (comp.ci_low, "lower", ">", margin)
+                safe_side = (comp.ci_high, "upper", "<", margin)
+            else:
+                harm_side = (comp.ci_high, "upper", "<", -margin)
+                safe_side = (comp.ci_low, "lower", ">", -margin)
+            safe, safe_detail = _interval_beyond(*safe_side)
             # Branch on the effective margin, not the configured limit: a control of 0 makes
             # every relative limit a margin of 0, and the significance test and the interval
             # bound can disagree at 0 (Fisher's exact p vs the Newcombe interval).
@@ -264,26 +299,17 @@ def _evaluate_statistical_guardrail(
                     lift > 0 if direction == "decrease" else lift < 0
                 )
                 p_display = f"{comp.p_value:.6g}" if comp.p_value is not None else "n/a"
-                detail = f"p={p_display}"
+                harm_detail = f"p={p_display}"
             else:
                 # The p-value tests a zero difference, not the margin, so show the interval
                 # bound that decided instead.
-                if direction == "decrease":
-                    bound, name, cut, beyond = comp.ci_low, "lower", margin, ">"
-                    regressed = bound is not None and bound > margin
-                else:
-                    bound, name, cut, beyond = comp.ci_high, "upper", -margin, "<"
-                    regressed = bound is not None and bound < -margin
-                if bound is None:
-                    detail = "no interval"
-                else:
-                    op = beyond if regressed else {">": "<=", "<": ">="}[beyond]
-                    detail = f"interval {name} bound {bound:.6g} {op} {cut:.6g}"
+                regressed, harm_detail = _interval_beyond(*harm_side)
+            safe = safe and not regressed
             if note := _zero_control_note(effective_control, item.max_relative_change):
-                detail += f"; {note}"
-            verdict = "Statistically" if regressed else "No statistically"
-            reason = f"{verdict} significant regression beyond {limit} ({detail})"
-            verdicts.append((comp, not regressed, reason))
+                harm_detail += f"; {note}"
+                safe_detail += f"; {note}"
+            reason = _guardrail_reason(test, limit, regressed, safe, harm_detail, safe_detail)
+            verdicts.append((comp, regressed, safe, reason))
 
     return [
         GuardrailResult(
@@ -293,14 +319,26 @@ def _evaluate_statistical_guardrail(
             treatment=comp.treatment_rate,
             relative_change=comp.relative_lift,
             max_relative_change=item.max_relative_change,
-            passed=passed,
+            passed=not regressed if test == "harm" else safe,
             reason=reason,
             variant=comp.treatment,
             mode="statistical",
             comparison=comp,
+            test=test,
+            outcome="regressed" if regressed else "non_inferior" if safe else "inconclusive",
         )
-        for comp, passed, reason in verdicts
+        for comp, regressed, safe, reason in verdicts
     ]
+
+
+def _interval_beyond(bound: float | None, name: str, op: str, cut: float) -> tuple[bool, str]:
+    """Whether an interval bound lies strictly beyond ``cut`` in the direction of ``op``,
+    and the detail a guardrail reason quotes for it."""
+    if bound is None:
+        return False, "no interval"
+    beyond = bound > cut if op == ">" else bound < cut
+    shown = op if beyond else {">": "<=", "<": ">="}[op]
+    return beyond, f"interval {name} bound {bound:.6g} {shown} {cut:.6g}"
 
 
 def evaluate_guardrails(inp: AnalysisInput) -> list[GuardrailResult]:
@@ -368,6 +406,45 @@ def evaluate_secondary_metrics(inp: AnalysisInput) -> list[SecondaryMetricResult
     return results
 
 
+def guardrail_is_inconclusive(g: GuardrailResult) -> bool:
+    """A non-inferiority guardrail that neither showed a regression nor ruled one out: it
+    holds its variant's ship decision rather than blocking the variant (issue #172)."""
+    return g.variant is not None and not g.passed and g.outcome == "inconclusive"
+
+
+def _hold_inconclusive_winner(
+    inp: AnalysisInput, rec: Recommendation | None, guardrails: list[GuardrailResult] | None
+) -> Recommendation | None:
+    """Turn ``ship_<v>`` into a hold when a non-inferiority guardrail on ``v`` is inconclusive.
+
+    More data can still settle the guardrail, so sequential and Bayesian runs keep collecting.
+    A fixed-horizon run has had its one look, so it keeps the control.
+    """
+    if rec is None or guardrails is None or not rec.action.startswith("ship_"):
+        return rec
+    winner = rec.action.removeprefix("ship_")
+    pending = [g.name for g in guardrails if g.variant == winner and guardrail_is_inconclusive(g)]
+    if not pending:
+        return rec
+    fixed = inp.method == "fixed"
+    names = ", ".join(pending)
+    return Recommendation(
+        action="do_not_ship" if fixed else "continue_collecting_data",
+        rationale=(
+            f"{rec.rationale} Not shipped: the non-inferiority guardrail(s) {names} on "
+            f"{winner} are inconclusive."
+        ),
+        decision_confidence=rec.decision_confidence,
+        next_best_action=(
+            "Keep the control, and plan a new fixed-horizon run powered for the guardrail "
+            "margin before shipping."
+            if fixed
+            else "Collect more data until the non-inferiority guardrail(s) pass or fail."
+        ),
+        risk_flags=[*rec.risk_flags, "guardrail_inconclusive"],
+    )
+
+
 def recommend(
     inp: AnalysisInput,
     comparisons: list[ComparisonResult],
@@ -379,6 +456,26 @@ def recommend(
 ) -> Recommendation | None:
     """``decision_e_values``: the e-values the sequential verdicts were decided on, when they
     are not each comparison's own (the running maxima of a ``--state`` history)."""
+    rec = _recommend(
+        inp,
+        comparisons,
+        guardrails_passed,
+        srm,
+        guardrails=guardrails,
+        decision_e_values=decision_e_values,
+    )
+    return _hold_inconclusive_winner(inp, rec, guardrails)
+
+
+def _recommend(
+    inp: AnalysisInput,
+    comparisons: list[ComparisonResult],
+    guardrails_passed: bool,
+    srm: SrmResult,
+    *,
+    guardrails: list[GuardrailResult] | None = None,
+    decision_e_values: dict[str, float] | None = None,
+) -> Recommendation | None:
     if not inp.decision_policy.enabled:
         return None
     if inp.method == "bayesian" and inp.decision_policy.thresholds is None:
@@ -412,8 +509,17 @@ def recommend(
         blocked_variants: set[str] = set()
     else:
         global_guardrail_failed = any(g.variant is None and not g.passed for g in guardrails)
-        blocked_variants = {g.variant for g in guardrails if g.variant is not None and not g.passed}
-        if not guardrails_passed and not global_guardrail_failed and not blocked_variants:
+        blocked_variants = {
+            g.variant
+            for g in guardrails
+            if g.variant is not None and not g.passed and not guardrail_is_inconclusive(g)
+        }
+        if (
+            not guardrails_passed
+            and not global_guardrail_failed
+            and not blocked_variants
+            and not any(guardrail_is_inconclusive(g) for g in guardrails)
+        ):
             global_guardrail_failed = True
 
     if global_guardrail_failed:
