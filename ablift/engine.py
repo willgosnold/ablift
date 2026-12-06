@@ -612,6 +612,14 @@ def build_analysis_settings(
         if inp.method in {"sequential", "fixed"}
         else {"correction": "none", "n_comparisons": n_comparisons}
     )
+    if inp.secondary_correction == "bh":
+        multiple_comparisons["secondary_metrics"] = {
+            "correction": "bh",
+            "error_rate": "fdr",
+            "n_comparisons": sum(
+                1 for sec in inp.secondary_metrics for v in sec.variants if not v.is_control
+            ),
+        }
 
     raw_interpretation = (
         input_interpretation if input_interpretation is not None else inp.input_interpretation
